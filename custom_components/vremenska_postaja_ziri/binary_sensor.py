@@ -57,8 +57,8 @@ async def async_setup_entry(
 class VremenskaPostajaZiriStaleSensor(VremenskaPostajaZiriEntity, BinarySensorEntity):
     """On when the newest row of the 5-minute table is too old.
 
-    Unknown while the table is empty (header fallback), because the header
-    carries no measurement time.
+    Stays on while header values stand in for an old table. Unknown while the
+    table is empty, because the header carries no measurement time.
     """
 
     @property

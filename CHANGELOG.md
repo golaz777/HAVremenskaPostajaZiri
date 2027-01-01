@@ -2,6 +2,17 @@
 
 All notable changes to Vremenska postaja Žiri are documented here.
 
+## [1.4.1] - 2027-01-01
+
+### Fixed
+- When the 5-minute table stops updating (newest row older than 30 minutes),
+  temperature, humidity, wind speed and rainfall now come from the page header
+  instead of the old row. The other table sensors show *unknown*, and
+  *Zastareli podatki* stays on.
+- PM/AQI: the spreadsheet and sheet name are now read from the site once an
+  hour, so the sensors keep working when the station starts a new spreadsheet.
+- PM/AQI: today's date follows station time, not Home Assistant's time zone.
+
 ## [1.4.0] - 2026-10-01
 
 ### Added

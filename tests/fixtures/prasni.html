@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="sl">
+<head>
+<meta charset="UTF-8" />
+<title>Prašni delci in kakovost zraka – leto 2026</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1"></script>
+
+<style>
+body {
+  font-family: Arial, sans-serif;
+  background: #f2f2f2;
+  padding: 30px;
+  color: #333;
+}
+h2 { color: #3498db; }
+h3 { color: #333; margin-top: 40px; }
+
+input[type="date"], button {
+  padding: 6px 12px;
+  font-size: 14px;
+  margin-right: 8px;
+}
+button {
+  background: #3498db;
+  color: #fff;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.resetZoomBtn { background: #3498db; margin-bottom: 20px; }
+
+canvas {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.1);
+  margin-bottom: 10px;
+}
+
+#loading {
+  font-size: 18px;
+  color: #e67e22;
+  margin: 15px 0;
+  display: none;
+}
+
+/* === KARTICE === */
+.cards {
+  display: flex;
+  gap: 12px;
+  margin-top: 20px;
+  margin-bottom: 40px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.card {
+  flex: 1;
+  min-width: 120px;
+  max-width: 140px;
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+  padding: 8px 11px;
+  text-align: center;
+}
+.card h4 {
+  margin: 0;
+  font-size: 16px;
+  color: #555;
+}
+.card .value {
+  font-size: 22px;
+  font-weight: bold;
+  margin: 4px 0;
+}
+.card .time {
+  font-size: 13px;
+  color: #777;
+}
+.pm1  { border-top: 4px solid #2754AE; }
+.pm25 { border-top: 4px solid #E77E3C; }
+.pm10 { border-top: 4px solid #2ECC71; }
+.aqi  { border-top: 4px solid #9B59B6; }
+.aqi1h { border-top: 4px solid #9B59B6; } /* nova barva za 1 Hour AQI */
+.aqi .desc {
+  font-size: 14px;
+  color: #555;
+  margin-top: 4px;
+}
+.aqi1h .desc {
+  font-size: 14px;
+  color: #555;
+  margin-top: 4px;
+}
+
+/* === legenda AQI === */
+#aqiLegend {
+  display:flex;
+  gap:10px;
+  margin-bottom:20px;
+  flex-wrap:wrap;
+}
+#aqiLegend div {
+  display:flex;
+  align-items:center;
+}
+#aqiLegend div span {
+  margin-left:6px;
+}
+</style>
+</head>
+
+<body>
+<h2>Prikaz trenutnih vrednosti - za današnji dan </h2>
+
+<!-- Kartice -->
+<div class="cards">
+  <div class="card pm1">
+    <h4>PM1</h4>
+    <div class="value" id="valPM1">–</div>
+    <div class="time" id="timePM1">—</div>
+  </div>
+  <div class="card pm25">
+    <h4>PM2.5</h4>
+    <div class="value" id="valPM25">–</div>
+    <div class="time" id="timePM25">—</div>
+  </div>
+  <div class="card pm10">
+    <h4>PM10</h4>
+    <div class="value" id="valPM10">–</div>
+    <div class="time" id="timePM10">—</div>
+  </div>
+  <div class="card aqi">
+    <h4>AIQ-trenutni</h4>
+    <div class="value" id="valAQI">–</div>
+    <div class="time" id="timeAQI">—</div>
+    <div class="desc" id="descAQI">—</div>
+  </div>
+
+  <!-- NOVA KARTICA: 1 Hour AQI - stoji na koncu kartic -->
+  <div class="card aqi1h">
+    <h4>AQI-v zadnji uri</h4>
+    <div class="value" id="valAQI1h">–</div>
+    <div class="time" id="timeAQI1h">—</div>
+    <div class="desc" id="descAQI1h">—</div>
+  </div>
+</div>
+<hr>
+<h2>Prašni delci in kakovost zraka za izbrani dan v letu 2026</h2>
+<!-- Izbira datuma in gumbi -->
+<input type="date" id="selectedDate" min="2026-01-01" max="2026-12-31" />
+<button id="btnShow">Prikaži</button>
+<button id="btn2d">Zadnja 2 dni</button>
+<button id="btn5d">Zadnjih 5 dni</button>
+<br>
+<span id="loading">Nalagam …</span>
+
+<!-- Grafi -->
+<h3>PM1 - izmerjene vrednosti v intervalu 5 minut</h3>
+<canvas id="chartPM1" width="900" height="400"></canvas>
+<button class="resetZoomBtn" id="resetZoomPM1">Ponastavi zoom</button>
+
+<h3>PM2.5 - izmerjene vrednosti v intervalu 5 minut</h3>
+<canvas id="chartPM25" width="900" height="400"></canvas>
+<button class="resetZoomBtn" id="resetZoomPM25">Ponastavi zoom</button>
+
+<h3>PM10  - izmerjene vrednosti v intervalu 5 minut</h3>
+<canvas id="chartPM10" width="900" height="400"></canvas>
+<button class="resetZoomBtn" id="resetZoomPM10">Ponastavi zoom</button>
+
+<h3>Kakovost zraka  - izmerjene vrednosti v intervalu 5 minut</h3>
+<canvas id="chartAQI" width="900" height="400"></canvas>
+<div id="aqiLegend"></div>
+<button class="resetZoomBtn" id="resetZoomAQI">Ponastavi zoom</button>
+
+<script>
+const SHEET_ID='1c7xcEzL0_EcOZtXACsSlKf30bL1ly4uh3wRr6WnC9Cw';
+const cache=new Map();
+const pad=n=>String(n).padStart(2,'0');
+
+function getSheetName(date){ return `Air2026-${pad(date.getMonth()+1)}`; }
+
+function describeAirQuality(v){
+  if(v==null || isNaN(v)) return 'Ni podatka';
+  if(v<=25) return 'ZELO DOBRA';
+  if(v<=50) return 'DOBRA';
+  if(v<=75) return 'SREDNJA';
+  if(v<=100) return 'SLABA';
+  if(v<=200) return 'ZELO SLABA';
+  return 'IZJEMNO SLABA';
+}
+
+async function fetchDay(dateObj){
+  const sheet = getSheetName(dateObj);
+  const day = `${pad(dateObj.getDate())}.${pad(dateObj.getMonth()+1)}.${dateObj.getFullYear()}`;
+  const key = `${sheet}|${day}`;
+  if(cache.has(key)) return cache.get(key);
+
+  // tukaj sem dodal stolpec K v SELECT (zadnji v nizu)
+  const tq=encodeURIComponent(`select B,D,E,F,G,H,I,J,K where A='${day}'`);
+  const url=`https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&tq=${tq}&sheet=${sheet}`;
+  const text = await fetch(url).then(r=>r.text());
+  if(!text.startsWith("/*O_o*/")) return [];
+  const json = JSON.parse(text.substring(47).slice(0,-2));
+
+  const rows=json.table.rows.map(r=>{
+    const time=r.c[0]?.v?.trim();
+    if(!time) return null;
+    const pm1=r.c[2]?.v?parseFloat(String(r.c[2].v).replace(',','.')):null;
+    const pm25=r.c[3]?.v?parseFloat(String(r.c[3].v).replace(',','.')):null;
+    const pm10=r.c[5]?.v?parseFloat(String(r.c[5].v).replace(',','.')):null;
+    const aqi=r.c[7]?.v?parseFloat(String(r.c[7].v).replace(',','.')):null;
+    // novo: stolpec K -> index r.c[8]
+    const aqi1h=r.c[8]?.v?parseFloat(String(r.c[8].v).replace(',','.')):null;
+    const [h,m]=time.split(':');
+    const date=new Date(dateObj.getFullYear(),dateObj.getMonth(),dateObj.getDate(),h,m);
+    return {date,pm1,pm25,pm10,aqi,aqi1h};
+  }).filter(Boolean);
+
+  cache.set(key,rows);
+  return rows;
+}
+
+async function updateCurrentCards(){
+  const today = new Date();
+  const data = await fetchDay(today);
+  if(!data.length) return;
+  const last = data[data.length-1];
+  const fmtTime = `${pad(last.date.getHours())}:${pad(last.date.getMinutes())}`;
+
+  document.getElementById('valPM1').textContent=`${last.pm1?.toFixed(1)??'–'} µg/m³`;
+  document.getElementById('valPM25').textContent=`${last.pm25?.toFixed(1)??'–'} µg/m³`;
+  document.getElementById('valPM10').textContent=`${last.pm10?.toFixed(1)??'–'} µg/m³`;
+  document.getElementById('timePM1').textContent=`ob ${fmtTime}`;
+  document.getElementById('timePM25').textContent=`ob ${fmtTime}`;
+  document.getElementById('timePM10').textContent=`ob ${fmtTime}`;
+  document.getElementById('valAQI').textContent = `${last.aqi?.toFixed(1) ?? '–'}`;
+  document.getElementById('timeAQI').textContent = `ob ${fmtTime}`;
+  document.getElementById('descAQI').textContent = describeAirQuality(last.aqi);
+
+  // POSODOBITEV: prikaz stolpca K (1 Hour AQI) v novi kartici
+  document.getElementById('valAQI1h').textContent = `${last.aqi1h?.toFixed(1) ?? '–'}`;
+  document.getElementById('timeAQI1h').textContent = `ob ${fmtTime}`;
+  document.getElementById('descAQI1h').textContent = describeAirQuality(last.aqi1h);
+}
+
+// === Plugins ===
+const dayBackgroundPlugin={
+  id:'dayBackground',
+  beforeDraw(chart){
+    const ctx=chart.ctx;
+    const xScale=chart.scales.x;
+    const yScale=chart.scales.y;
+    if(!xScale||!yScale) return;
+    const firstDate=new Date(chart.data.labels[0]);
+    const lastDate=new Date(chart.data.labels[chart.data.labels.length-1]);
+    const startDay=new Date(firstDate.getFullYear(),firstDate.getMonth(),firstDate.getDate());
+    const endDay=new Date(lastDate.getFullYear(),lastDate.getMonth(),lastDate.getDate()+1);
+    ctx.save();
+    for(let d=new Date(startDay),i=0;d<endDay;d.setDate(d.getDate()+1),i++){
+      if(i%2===0){
+        const dayStart=xScale.getPixelForValue(new Date(d));
+        const dayEnd=xScale.getPixelForValue(new Date(d.getFullYear(),d.getMonth(),d.getDate()+1));
+        ctx.fillStyle='rgba(220,220,220,0.3)';
+        const adjustedEnd = Math.min(dayEnd, xScale.right - 0);
+        ctx.fillRect(dayStart, yScale.top, adjustedEnd - dayStart, yScale.bottom - yScale.top);
+      }
+    }
+    ctx.restore();
+  }
+};
+
+const aqiBackgroundPlugin = {
+  id: 'aqiBackground',
+  beforeDraw(chart) {
+    const ctx = chart.ctx;
+    const yScale = chart.scales.y;
+    const xScale = chart.scales.x;
+    if (!xScale || !yScale) return;
+    
+    const left = xScale.left;
+    const right = xScale.right - 0;
+    const width = right - left;
+
+    const zones = [
+      { max: 25, color: 'rgba(0,100,0,0.15)' },
+      { max: 50, color: 'rgba(102,205,0,0.15)' },
+      { max: 75, color: 'rgba(255,255,0,0.15)' },
+      { max: 100, color: 'rgba(255,165,0,0.15)' },
+      { max: 120, color: 'rgba(148,0,211,0.15)' }
+    ];
+
+    let lastY = yScale.getPixelForValue(0);
+    ctx.save();
+    for (const zone of zones) {
+      const y = yScale.getPixelForValue(zone.max);
+      ctx.fillStyle = zone.color;
+      ctx.fillRect(left, y, width, lastY - y);
+      lastY = y;
+    }
+    ctx.restore();
+  }
+};
+
+function limitLinePlugin(limit){
+  return {
+    id:'limitLine',
+    afterDraw(chart){
+      if(limit==null) return;
+      const ctx = chart.ctx;
+      const yScale = chart.scales.y;
+      const xScale = chart.scales.x;
+      if(!yScale || !xScale) return;
+
+      const topY = yScale.getPixelForValue(yScale.max);  // zgornja meja grafa
+      const bottomY = yScale.getPixelForValue(yScale.min); // spodnja meja grafa
+      const y = Math.min(Math.max(yScale.getPixelForValue(limit), topY), bottomY); // znotraj grafa
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(xScale.left, y);
+      ctx.lineTo(xScale.right, y);
+      ctx.strokeStyle = 'red';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6,6]);
+      ctx.stroke();
+      ctx.restore();
+    }
+  };
+}
+
+// === Draw Charts with unified x-axis ===
+let chartPM1,chartPM25,chartPM10,chartAQI;
+
+function drawCharts(rows){
+  rows.sort((a,b)=>a.date-b.date);
+
+  const dataPM1  = rows.map(r=>({date:r.date,value:r.pm1}));
+  const dataPM25 = rows.map(r=>({date:r.date,value:r.pm25}));
+  const dataPM10 = rows.map(r=>({date:r.date,value:r.pm10}));
+  const dataAQI  = rows.map(r=>({date:r.date,value:r.aqi}));
+
+  const allDates = rows.map(r=>r.date);
+  const minDate = new Date(Math.min(...allDates));
+  const maxDate = new Date(Math.max(...allDates));
+
+  chartPM1?.destroy(); chartPM25?.destroy(); chartPM10?.destroy(); chartAQI?.destroy();
+
+  const chartOptions = (label, data, color, limit, plugins=[]) => ({
+    type:'bar',
+    data:{labels:data.map(r=>r.date), datasets:[{label, data:data.map(r=>r.value), backgroundColor:color, borderRadius:4}]},
+    options:{
+      responsive:true,
+      layout:{padding:{left:0,right:40,top:20,bottom:20}},
+      scales:{
+        x:{
+          type:'time',
+          offset:false,
+          min: minDate,
+          max: maxDate,
+          time:{unit:'hour', tooltipFormat:'dd.MM.yyyy HH:mm', displayFormats:{hour:'HH:mm'}},
+          title:{display:true,text:'Datum in ura'}
+        },
+        y:{
+          beginAtZero:true,
+          max: label==='Kakovost zraka'?120: Math.max(limit, ...data.map(d=>d.value??0)),
+          title:{display:true,text: label==='Kakovost zraka'? 'Kakovost zraka (indeks)' : 'Vrednost (µg/m³)'}
+        }
+      },
+      plugins:{
+        legend:{display:true},
+        tooltip:{callbacks:{label:function(c){
+          const v=c.parsed.y??'-';
+          return label==='Kakovost zraka'? `${c.dataset.label}: ${v.toFixed(1)}` : `${c.dataset.label}: ${v.toFixed(1)} µg/m³`;
+        }}},
+        zoom:{pan:{enabled:true,mode:'x'},zoom:{drag:{enabled:true},mode:'x'}}
+      },
+      animation:false
+    },
+    plugins:[dayBackgroundPlugin,...plugins]
+  });
+
+  chartPM1  = new Chart(document.getElementById('chartPM1'), chartOptions('PM1', dataPM1, 'rgba(39,84,174,0.7)', 25, [limitLinePlugin(25)]));
+  chartPM25 = new Chart(document.getElementById('chartPM25'), chartOptions('PM2.5', dataPM25, 'rgba(231,126,60,0.7)', 25, [limitLinePlugin(25)]));
+  chartPM10 = new Chart(document.getElementById('chartPM10'), chartOptions('PM10', dataPM10, 'rgba(46,204,113,0.7)', 50, [limitLinePlugin(50)]));
+  chartAQI  = new Chart(document.getElementById('chartAQI'), chartOptions('Kakovost zraka', dataAQI, 'rgba(155,89,182,0.7)', 100, [aqiBackgroundPlugin]));
+
+  createAQILegend();
+}
+
+function createAQILegend(){
+  const legend=document.getElementById('aqiLegend');
+  legend.innerHTML='';
+  const zones=[
+    {label:'ZELO DOBRA', color:'rgba(0,100,0,0.7)'},
+    {label:'DOBRA', color:'rgba(102,205,0,0.7)'},
+    {label:'SREDNJA', color:'rgba(255,255,0,0.7)'},
+    {label:'SLABA', color:'rgba(255,165,0,0.7)'},
+    {label:'ZELO SLABA', color:'rgba(148,0,211,0.7)'}
+  ];
+  zones.forEach(z=>{
+    const box=document.createElement('div');
+    const colorBox=document.createElement('div');
+    colorBox.style.width='10px'; colorBox.style.height='10px';
+    colorBox.style.backgroundColor=z.color;
+    box.appendChild(colorBox);
+    const label=document.createElement('span'); label.textContent=z.label;
+    box.appendChild(label);
+    legend.appendChild(box);
+  });
+}
+
+// === Load Data Range ===
+function loadDataRange(startDate,endDate){
+  document.getElementById('loading').style.display='inline';
+  let all=[]; let d=new Date(startDate);
+  const promises=[];
+  while(d<=endDate){
+    promises.push(fetchDay(new Date(d)).then(data=>all=all.concat(data)));
+    d.setDate(d.getDate()+1);
+  }
+  Promise.all(promises).then(()=>{ document.getElementById('loading').style.display='none'; drawCharts(all); });
+}
+
+function formatDateInput(date){ return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`; }
+
+window.addEventListener('DOMContentLoaded',()=>{
+  const input=document.getElementById('selectedDate');
+  const today=new Date();
+  input.value=formatDateInput(today);
+  loadDataRange(today,today);
+  updateCurrentCards();
+  setInterval(updateCurrentCards,60000);
+});
+
+document.getElementById('btnShow').addEventListener('click',()=>{
+  const d=new Date(document.getElementById('selectedDate').value);
+  loadDataRange(d,d);
+});
+document.getElementById('btn2d').addEventListener('click',()=>{
+  const end=new Date();
+  const start=new Date(); start.setDate(end.getDate()-1);
+  loadDataRange(start,end);
+});
+document.getElementById('btn5d').addEventListener('click',()=>{
+  const end=new Date();
+  const start=new Date(); start.setDate(end.getDate()-4);
+  loadDataRange(start,end);
+});
+
+document.getElementById('resetZoomPM1').addEventListener('click',()=>{ chartPM1.resetZoom(); });
+document.getElementById('resetZoomPM25').addEventListener('click',()=>{ chartPM25.resetZoom(); });
+document.getElementById('resetZoomPM10').addEventListener('click',()=>{ chartPM10.resetZoom(); });
+document.getElementById('resetZoomAQI').addEventListener('click',()=>{ chartAQI.resetZoom(); });
+</script>
+
+</body>
+</html>

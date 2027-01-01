@@ -1,5 +1,5 @@
 """Tests for the HTML scraper (no Home Assistant required)."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -10,6 +10,8 @@ from scraper import (
     compass,
     parse_header,
     parse_pm,
+    parse_pm_frame,
+    parse_pm_sheet,
     parse_river_trend,
     parse_snow,
     parse_today,
@@ -75,12 +77,52 @@ def test_header_fallback_without_now_has_no_date_and_time():
     assert "time" not in data
 
 
-def test_table_ignores_fetch_time():
-    now = datetime(2026, 10, 1, 11, 47, tzinfo=timezone.utc)
+STALE_AFTER = timedelta(minutes=30)
 
-    data = parse_weather_html(_load("tabelaricni_dan_with_rows.html"), now=now)
 
+def _parse_at(hour: int, minute: int, html: str | None = None) -> dict:
+    """Parse the table page (newest row 01.10.2026 00:05) at a local time."""
+    return parse_weather_html(
+        html or _load("tabelaricni_dan_with_rows.html"),
+        now=datetime(2026, 10, 1, hour, minute, tzinfo=LJUBLJANA),
+        stale_after=STALE_AFTER,
+    )
+
+
+def test_fresh_table_ignores_fetch_time():
+    data = _parse_at(0, 35)  # exactly 30 min old: still fresh
+
+    assert data["source"] == "table"
     assert data["time"] == "00:05"
+    assert data["temperature"] == 12.1
+
+
+def test_stale_table_falls_back_to_header():
+    """The table stopped at 00:05 on 2027-01-01 while the header stayed live."""
+    data = _parse_at(0, 36)
+
+    assert data["source"] == "header"
+    assert data["temperature"] == 20.9
+    assert data["time"] == "00:36"
+    # Old table values must not be mixed in with the current ones.
+    assert "pressure" not in data
+    assert "et_evaporation" not in data
+
+
+def test_stale_table_keeps_its_measurement_time():
+    # A real measurement time, so the stale sensor can stay on.
+    data = _parse_at(10, 0)
+
+    assert data["measured_at"] == datetime(2026, 10, 1, 0, 5, tzinfo=LJUBLJANA)
+
+
+def test_stale_table_without_header_is_still_used():
+    html = _load("tabelaricni_dan_with_rows.html").replace('id="ident"', "").replace("Trenutno na", "")
+
+    data = _parse_at(10, 0, html)
+
+    assert data["source"] == "table"
+    assert data["temperature"] == 12.1
 
 
 def test_missing_table_falls_back_to_header():
@@ -282,6 +324,31 @@ def test_pm_no_rows_yet_is_empty_not_error():
 def test_pm_bad_format_raises():
     with pytest.raises(ParseError):
         parse_pm("<html>error</html>")
+
+
+def test_pm_frame_is_resolved_against_the_page():
+    assert (
+        parse_pm_frame(_load("podatki-5minut.html"), "https://www.vreme-ziri.si/podatki-5minut.php")
+        == "https://www.vreme-ziri.si/prasni-32.html"
+    )
+
+
+def test_pm_frame_missing_raises():
+    with pytest.raises(ParseError):
+        parse_pm_frame("<html></html>", "https://www.vreme-ziri.si/podatki-5minut.php")
+
+
+def test_pm_sheet_from_page():
+    assert parse_pm_sheet(_load("prasni.html")) == (
+        "1c7xcEzL0_EcOZtXACsSlKf30bL1ly4uh3wRr6WnC9Cw",
+        "Air2026-",
+    )
+
+
+@pytest.mark.parametrize("missing", ["const SHEET_ID", "return `Air2026-"])
+def test_pm_sheet_missing_raises(missing):
+    with pytest.raises(ParseError):
+        parse_pm_sheet(_load("prasni.html").replace(missing, ""))
 
 
 # --- Yesterday --------------------------------------------------------------

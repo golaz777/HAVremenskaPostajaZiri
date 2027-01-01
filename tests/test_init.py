@@ -15,7 +15,8 @@ from homeassistant.helpers import entity_registry as er, issue_registry as ir
 
 from custom_components.vremenska_postaja_ziri.const import (
     DOMAIN,
-    GOOGLE_SHEETS_BASE_URL,
+    PM_PAGE_URL,
+    SHEET_ID,
     SNOW_URL,
     TODAY_URL,
     URL,
@@ -26,7 +27,10 @@ from custom_components.vremenska_postaja_ziri.const import (
 from custom_components.vremenska_postaja_ziri.scraper import RIVER_SHEET_URL
 
 FIXTURES = Path(__file__).parent / "fixtures"
-PM_URL = GOOGLE_SHEETS_BASE_URL.split("?")[0]
+PM_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq"
+PM_FRAME_URL = "https://www.vreme-ziri.si/prasni-32.html"
+NEW_SHEET_ID = "1NewSpreadsheetFor2027"
+NEW_PM_URL = f"https://docs.google.com/spreadsheets/d/{NEW_SHEET_ID}/gviz/tq"
 PM_RESPONSE = (
     "/*O_o*/\ngoogle.visualization.Query.setResponse("
     '{"table":{"rows":[{"c":[{"v":"00:10"},null,{"v":4},{"v":6},null,{"v":8},null,{"v":20},{"v":21}]}]}});'
@@ -34,7 +38,10 @@ PM_RESPONSE = (
 
 
 RIVER_URL = RIVER_SHEET_URL.split("?")[0]
-ALL_URLS = (URL, TODAY_URL, WATER_URL, SNOW_URL, PM_URL, YESTERDAY_URL, YEAR_URL, RIVER_URL)
+ALL_URLS = (
+    URL, TODAY_URL, WATER_URL, SNOW_URL, PM_URL, PM_PAGE_URL, PM_FRAME_URL,
+    YESTERDAY_URL, YEAR_URL, RIVER_URL,
+)
 
 
 def _fixture(name: str) -> str:
@@ -45,6 +52,7 @@ def _mock_pages(
     aioclient_mock: AiohttpClientMocker,
     weather_page: str = "tabelaricni_dan_with_rows.html",
     failing: tuple[str, ...] = (),
+    pm_page: str | None = None,
 ) -> None:
     """Mock every page; URLs listed in `failing` return HTTP 500."""
     for url, body in (
@@ -53,6 +61,9 @@ def _mock_pages(
         (WATER_URL, _fixture("vodostaj.html")),
         (SNOW_URL, _fixture("snezna_kamera_ziri.html")),
         (PM_URL, PM_RESPONSE),
+        (NEW_PM_URL, PM_RESPONSE.replace('"v":6', '"v":9')),
+        (PM_PAGE_URL, _fixture("podatki-5minut.html")),
+        (PM_FRAME_URL, pm_page or _fixture("prasni.html")),
         (YESTERDAY_URL, _fixture("yesterday.html")),
         (YEAR_URL, _fixture("thisyear.html")),
         (RIVER_URL, _fixture("river_sheet.txt")),
@@ -122,6 +133,10 @@ async def test_old_table_row_is_stale(hass: HomeAssistant, aioclient_mock: Aioht
     await _setup(hass)
 
     assert _state(hass, "binary_sensor", "stale").state == STATE_ON
+    # Current values from the header instead of the 00:05 row.
+    assert _state(hass, "sensor", "source").state == "header"
+    assert _state(hass, "sensor", "temperature").state == "20.9"
+    assert _state(hass, "sensor", "pressure").state == STATE_UNKNOWN
 
 
 @pytest.mark.freeze_time("2026-02-05 08:00:00+01:00")
@@ -146,6 +161,7 @@ async def test_header_fallback(hass: HomeAssistant, aioclient_mock: AiohttpClien
     assert _state(hass, "binary_sensor", "stale").state == STATE_UNKNOWN
 
 
+@pytest.mark.freeze_time("2026-10-01 00:10:00+02:00")
 async def test_pm_failure_does_not_affect_weather(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
     _mock_pages(aioclient_mock, failing=(PM_URL,))
     await _setup(hass)
@@ -173,6 +189,68 @@ async def test_all_sources_failing_retries_setup(hass: HomeAssistant, aioclient_
     assert not await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
+
+# --- PM spreadsheet -----------------------------------------------------------
+
+
+def _sheets_asked(aioclient_mock: AiohttpClientMocker, url: str) -> list[str]:
+    return [
+        request_url.query["sheet"]
+        for _, request_url, _, _ in aioclient_mock.mock_calls
+        if str(request_url).startswith(url)
+    ]
+
+
+@pytest.mark.freeze_time("2027-01-01 10:00:00+01:00")
+async def test_pm_follows_the_spreadsheet_on_the_site(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    page = _fixture("prasni.html").replace(SHEET_ID, NEW_SHEET_ID).replace("Air2026-", "Zrak2027-")
+    _mock_pages(aioclient_mock, pm_page=page)
+    await _setup(hass)
+
+    assert _state(hass, "sensor", "valPM25").state == "9"
+    assert _sheets_asked(aioclient_mock, NEW_PM_URL) == ["Zrak2027-01"]
+
+
+@pytest.mark.freeze_time("2027-01-01 10:00:00+01:00")
+async def test_pm_uses_this_year_when_the_page_still_names_last_year(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    _mock_pages(aioclient_mock)
+    await _setup(hass)
+
+    assert _sheets_asked(aioclient_mock, PM_URL) == ["Air2027-01"]
+
+
+@pytest.mark.parametrize("broken", [PM_PAGE_URL, PM_FRAME_URL])
+@pytest.mark.freeze_time("2026-10-01 00:10:00+02:00")
+async def test_pm_uses_the_known_spreadsheet_when_the_page_fails(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, broken: str
+) -> None:
+    _mock_pages(aioclient_mock, failing=(broken,))
+    await _setup(hass)
+
+    assert _state(hass, "sensor", "valPM25").state == "6"
+    assert _sheets_asked(aioclient_mock, PM_URL) == ["Air2026-10"]
+
+
+async def test_pm_page_is_read_once_an_hour(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer
+) -> None:
+    freezer.move_to("2026-10-01 10:00:00+00:00")
+    _mock_pages(aioclient_mock)
+    entry = await _setup(hass)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+
+    freezer.move_to("2026-10-01 10:30:00+00:00")
+    await coordinator.async_refresh()
+    assert _requests_to(aioclient_mock, PM_URL) == 2
+    assert _requests_to(aioclient_mock, PM_PAGE_URL) == 1
+
+    freezer.move_to("2026-10-01 11:00:00+00:00")
+    await coordinator.async_refresh()
+    assert _requests_to(aioclient_mock, PM_PAGE_URL) == 2
 
 
 # --- Options ------------------------------------------------------------------
@@ -218,6 +296,7 @@ async def test_options_flow_disables_groups(
     assert coordinator.update_interval.total_seconds() == 15 * 60
 
 
+@pytest.mark.freeze_time("2026-10-01 00:10:00+02:00")
 async def test_disabled_groups_are_not_fetched(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
@@ -225,7 +304,7 @@ async def test_disabled_groups_are_not_fetched(
     await _setup(hass, options={"groups": []})
 
     assert _requests_to(aioclient_mock, URL) == 1
-    for url in (TODAY_URL, WATER_URL, SNOW_URL, PM_URL, YESTERDAY_URL, YEAR_URL, RIVER_URL):
+    for url in (TODAY_URL, WATER_URL, SNOW_URL, PM_URL, PM_PAGE_URL, PM_FRAME_URL, YESTERDAY_URL, YEAR_URL, RIVER_URL):
         assert _requests_to(aioclient_mock, url) == 0, url
     assert _state(hass, "sensor", "temperature").state == "12.1"
     assert er.async_get(hass).async_get_entity_id(
@@ -279,6 +358,7 @@ async def test_disabling_a_group_clears_its_issue(
 # --- Diagnostics --------------------------------------------------------------
 
 
+@pytest.mark.freeze_time("2026-10-01 00:10:00+02:00")
 async def test_diagnostics(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, hass_client) -> None:
     _mock_pages(aioclient_mock, failing=(PM_URL,))
     entry = await _setup(hass)

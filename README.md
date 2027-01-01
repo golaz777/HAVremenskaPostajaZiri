@@ -11,7 +11,8 @@ Slovenia ([vreme-ziri.si](https://www.vreme-ziri.si/)).
 - Polls the station every 5 minutes (configurable, 5–60)
 - Temperature, humidity, wind speed/gust/direction, rain rate and daily total,
   pressure, UV index, solar radiation, evapotranspiration and sunshine duration
-- PM1, PM2.5, PM10 and AQI (current and last hour) from the station's dust sensor
+- PM1, PM2.5, PM10 and AQI (current and last hour) from the station's dust sensor;
+  the spreadsheet is looked up on the site, so a new one is found by itself
 - **River Sora** water level, flow, temperature and rising/falling trend, plus
   a **high-water warning** sensor with a level you choose
 - **Snow depth** and fresh snow from the daily 7:00 manual measurement
@@ -28,8 +29,9 @@ Slovenia ([vreme-ziri.si](https://www.vreme-ziri.si/)).
   never takes the weather sensors down with it. If a page keeps failing for 3
   hours, a warning appears under **Settings → Repairs**
 - **Diagnostics download** showing what was last read from every page
-- **Header fallback.** When the 5-minute data table is empty or can't be read
-  (this happens around the start of each month), temperature, humidity, wind
+- **Header fallback.** When the 5-minute data table is empty, can't be read or
+  its newest row is more than 30 minutes old (this happens around the start of
+  each month), temperature, humidity, wind
   speed and rainfall are taken from the "Trenutno na meteorološki postaji ŽIRI"
   line in the page header instead of failing with
   *"No data rows found in table"*. **Datum** and **Čas meritve** then show
@@ -98,7 +100,7 @@ To check right away: **HACS → ⋮ on the integration → Update information**.
 | PM1, PM2.5, PM10 | µg/m³ | n/a (separate source) |
 | AIQ-trenutni, AQI-v zadnji uri | | n/a (separate source) |
 | Vir podatkov (diagnostic) | Tabela / Glava strani | shows which source is in use |
-| Zastareli podatki (diagnostic, binary) | on / off | unknown while on header fallback |
+| Zastareli podatki (diagnostic, binary) | on / off | on while the table is old, unknown while it is empty |
 
 ### Today's extremes (`today.php`, every 15 min)
 

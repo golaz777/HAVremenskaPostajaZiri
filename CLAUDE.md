@@ -54,12 +54,13 @@ HACS requires this layout.
 ## Table vs. header
 
 `parse_weather_html` reads the last `vrstica0`/`vrstica1` row of the data
-table. If the table is missing, has no rows, or has fewer than 15 columns, it
-falls back to the header line in `<div id="ident">`
+table. If the table is missing, has no rows, has fewer than 15 columns, or its
+newest row is older than `STALE_AFTER`, it falls back to the header line in `<div id="ident">`
 (`20,9 °C | 50 % | 12,9 km/h | 0,0 mm`), which yields only `temperature`,
 `humidity`, `wind_speed` and `rain_total`. `date`/`time` are filled from the fetch time (`now=`, passed by the
 coordinator) so those sensors keep a value, but `measured_at` is **never** set
-from it — the stale sensor must not treat fetch time as a measurement.
+from it — the stale sensor must not treat fetch time as a measurement. For an old
+table `measured_at` is the time of its newest row, which keeps the stale sensor on.
 Other keys the header lacks are **absent**,
 not `None`-guessed; sensors show unknown. The result carries `source`
 (`"table"`/`"header"`), exposed by the diagnostic
@@ -68,6 +69,12 @@ and `translations/*.json` under `entity.sensor.source.state`.
 
 ## Other pages
 
+- PM/AQI — `podatki-5minut.php` shows `prasni-NN.html` in an iframe, whose script
+  has `SHEET_ID` and the sheet name prefix (`Air2026-`). Both are read once per
+  `PM_PAGE_INTERVAL`; on failure the last known ones (defaults in `const.py`) stay.
+  The year in the prefix is replaced with the current one. Google answers a
+  request for a missing sheet with the **first** sheet, so the `where A='<day>'`
+  filter is essential. No rows for today = unknown, not an error.
 - `today.php`, `yesterday.php`, `thisyear.php` — same label / value / when
   table, parsed by `_parse_extremes` with a label → key map per page. Not every
   row has `class="td_data"`, so all `tr`s are scanned. Labels differ between
@@ -89,7 +96,7 @@ and `translations/*.json` under `entity.sensor.source.state`.
 an empty table; `..._with_rows.html` is the same page with two synthetic rows.
 `today.html`, `yesterday.html`, `thisyear.html`, `vodostaj.html`,
 `snezna_kamera_ziri.html` and `river_sheet.txt` are real captures from
-2026-10-01. `tests/test_init.py` uses `pytest-homeassistant-custom-component`
+2026-10-01; `podatki-5minut.html` and `prasni.html` from 2027-01-01. `tests/test_init.py` uses `pytest-homeassistant-custom-component`
 (`hass`, `aioclient_mock`, `freeze_time`) to set up the real config entry.
 
 ## Releasing

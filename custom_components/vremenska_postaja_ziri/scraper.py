@@ -4,9 +4,10 @@ Kept free of Home Assistant imports so it can be unit tested on its own.
 """
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import json
 import re
+from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
@@ -55,25 +56,45 @@ def safe_float(val):
         return None
 
 
-def parse_weather_html(html: str, now: datetime | None = None) -> dict:
+def parse_weather_html(
+    html: str, now: datetime | None = None, stale_after: timedelta | None = None
+) -> dict:
     """Parse the latest measurements, falling back to the header values.
 
     The result carries a ``source`` key: ``"table"`` or ``"header"``.
 
+    The header is also used when the newest table row is older than
+    ``stale_after``: the table sometimes stops while the header stays current.
+
     The header has no timestamp, so on fallback ``date`` and ``time`` are set
-    from ``now`` (the fetch time) in station time. ``measured_at`` is left
-    out: it is not a real measurement time, and the stale check relies on it.
+    from ``now`` (the fetch time) in station time. ``measured_at`` is only ever
+    the time of the newest table row, because the stale check relies on it; it
+    is left out when the table has no usable row.
     """
     soup = BeautifulSoup(html, "html.parser")
+    table = None
+    measured_at = None
     try:
-        data = _parse_table(soup)
-        data["source"] = "table"
-        return data
+        table = _parse_table(soup)
+        table["source"] = "table"
+        measured_at = table["measured_at"]
+        if (
+            now is None
+            or stale_after is None
+            or measured_at is None
+            or now - measured_at <= stale_after
+        ):
+            return table
+        raise ParseError(f"Newest table row is from {table['date']} {table['time']}")
     except ParseError as table_err:
         try:
             data = _parse_header_soup(soup)
         except ParseError as header_err:
+            if table is not None:
+                return table  # old values, flagged by the stale sensor
             raise ParseError(f"{table_err}; {header_err}") from header_err
+        if measured_at is not None:
+            data["measured_at"] = measured_at
         data["source"] = "header"
         data["table_error"] = str(table_err)
         if now is not None:
@@ -440,6 +461,28 @@ def parse_river_trend(text: str) -> dict:
 
 
 # --- Google Sheets: PM / AQI ------------------------------------------------
+
+
+_PM_FRAME = re.compile(r"""<iframe[^>]*\ssrc=["']([^"']*prasni[^"']*)["']""", re.IGNORECASE)
+_PM_SHEET_ID = re.compile(r"""const\s+SHEET_ID\s*=\s*["']([\w-]+)["']""")
+# function getSheetName(date){ return `Air2026-${pad(date.getMonth()+1)}`; }
+_PM_SHEET_PREFIX = re.compile(r"return\s*`([^`$]+)\$\{pad\(date\.getMonth\(\)")
+
+
+def parse_pm_frame(html: str, page_url: str) -> str:
+    """URL of the dust-sensor page that podatki-5minut.php shows in an iframe."""
+    if not (match := _PM_FRAME.search(html)):
+        raise ParseError("Could not find the dust-sensor page")
+    return urljoin(page_url, match.group(1))
+
+
+def parse_pm_sheet(html: str) -> tuple[str, str]:
+    """Spreadsheet id and sheet name prefix ("Air2026-") from the page's script."""
+    sheet_id = _PM_SHEET_ID.search(html)
+    prefix = _PM_SHEET_PREFIX.search(html)
+    if not sheet_id or not prefix:
+        raise ParseError("Could not find the PM spreadsheet")
+    return sheet_id.group(1), prefix.group(1)
 
 
 def parse_pm(text: str) -> dict:

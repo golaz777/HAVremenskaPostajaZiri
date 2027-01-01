@@ -9,14 +9,18 @@ WATER_URL = "https://www.vreme-ziri.si/vodostaj.php"
 SNOW_URL = "https://www.vreme-ziri.si/snezna_kamera_ziri.php"
 YESTERDAY_URL = "https://www.vreme-ziri.si/yesterday.php"
 YEAR_URL = "https://www.vreme-ziri.si/thisyear.php"
-PM_URL = "https://www.vreme-ziri.si/prasni-32.html"
+# Shows the dust-sensor page in an iframe; that page names the spreadsheet.
+PM_PAGE_URL = "https://www.vreme-ziri.si/podatki-5minut.php"
+# Used until the page above has been read, or when it cannot be read.
 SHEET_ID = "1c7xcEzL0_EcOZtXACsSlKf30bL1ly4uh3wRr6WnC9Cw"
-GOOGLE_SHEETS_BASE_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:json"
+SHEET_PREFIX = "Air2026-"
+GOOGLE_SHEETS_URL = "https://docs.google.com/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:json"
 
 # How often each page is fetched. Pages that change slowly are fetched less
 # often to keep the load on this small, privately run site low.
 WEATHER_INTERVAL = timedelta(minutes=UPDATE_INTERVAL_MINUTES)
 PM_INTERVAL = timedelta(minutes=UPDATE_INTERVAL_MINUTES)
+PM_PAGE_INTERVAL = timedelta(hours=1)
 TODAY_INTERVAL = timedelta(minutes=15)
 WATER_INTERVAL = timedelta(minutes=15)
 SNOW_INTERVAL = timedelta(hours=1)

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 import logging
+import re
 from urllib.parse import quote
 
 import aiohttp
@@ -26,7 +27,7 @@ from .const import (
     CONF_SCAN_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
-    GOOGLE_SHEETS_BASE_URL,
+    GOOGLE_SHEETS_URL,
     GROUP_PM,
     GROUP_SNOW,
     GROUP_TODAY,
@@ -34,11 +35,16 @@ from .const import (
     GROUP_YEAR,
     GROUP_YESTERDAY,
     GROUPS,
+    PM_PAGE_INTERVAL,
+    PM_PAGE_URL,
     REPAIR_AFTER,
     REQUEST_TIMEOUT_SECONDS,
     RIVER_TREND_INTERVAL,
+    SHEET_ID,
+    SHEET_PREFIX,
     SNOW_INTERVAL,
     SNOW_URL,
+    STALE_AFTER,
     TODAY_INTERVAL,
     TODAY_URL,
     URL,
@@ -50,8 +56,12 @@ from .const import (
     YESTERDAY_URL,
 )
 from .scraper import (
+    LJUBLJANA,
     RIVER_SHEET_URL,
+    ParseError,
     parse_pm,
+    parse_pm_frame,
+    parse_pm_sheet,
     parse_river_trend,
     parse_snow,
     parse_today,
@@ -152,6 +162,8 @@ class VremenskaPostajaZiriCoordinator(DataUpdateCoordinator):
         self.entry = entry
         self.groups = enabled_groups(entry)
         self._source: str | None = None
+        self._pm_sheet = (SHEET_ID, SHEET_PREFIX)
+        self._pm_sheet_checked: datetime | None = None
 
         page = self._fetch_page
         all_sources = {
@@ -258,7 +270,7 @@ class VremenskaPostajaZiriCoordinator(DataUpdateCoordinator):
     async def _fetch_weather(self, session: aiohttp.ClientSession) -> dict:
         """Fetch the 5-minute table, falling back to the page header."""
         data = await self._fetch_page(
-            session, URL, partial(parse_weather_html, now=dt_util.now())
+            session, URL, partial(parse_weather_html, now=dt_util.now(), stale_after=STALE_AFTER)
         )
 
         if data["source"] != self._source:
@@ -278,13 +290,42 @@ class VremenskaPostajaZiriCoordinator(DataUpdateCoordinator):
         """Fetch the river Sora trend from the Google Sheet behind vodostaj.php."""
         return parse_river_trend(await self._fetch_text(session, RIVER_SHEET_URL))
 
+    async def _update_pm_sheet(self, session: aiohttp.ClientSession) -> None:
+        """Read from the site which spreadsheet holds the PM data.
+
+        The site can move to a new spreadsheet, e.g. for a new year. When the
+        page cannot be read, the last known spreadsheet stays in use.
+        """
+        now = dt_util.utcnow()
+        if (
+            self._pm_sheet_checked is not None
+            and now - self._pm_sheet_checked < PM_PAGE_INTERVAL
+        ):
+            return
+        self._pm_sheet_checked = now
+        try:
+            frame_url = parse_pm_frame(await self._fetch_text(session, PM_PAGE_URL), PM_PAGE_URL)
+            sheet = parse_pm_sheet(await self._fetch_text(session, frame_url))
+        except (aiohttp.ClientError, TimeoutError, UnicodeDecodeError, ParseError) as err:
+            _LOGGER.debug("Keeping the known PM spreadsheet: %s", err)
+            return
+        if sheet != self._pm_sheet:
+            _LOGGER.info("PM data moved to spreadsheet %s (%s)", *sheet)
+            self._pm_sheet = sheet
+
     async def _fetch_pm_data(self, session: aiohttp.ClientSession) -> dict:
         """Fetch PM data from Google Sheets."""
-        now = dt_util.now()
+        await self._update_pm_sheet(session)
+        sheet_id, prefix = self._pm_sheet
+
+        now = dt_util.now(LJUBLJANA)
         day_str = now.strftime("%d.%m.%Y")
-        sheet_name = f"Air{now.year}-{now.month:02d}"
+        # The page has the year written out and may still name last year's.
+        prefix = re.sub(r"20\d\d", str(now.year), prefix)
+        sheet_name = f"{prefix}{now.month:02d}"
 
         tq = f"select B,D,E,F,G,H,I,J,K where A='{day_str}'"
-        url = f"{GOOGLE_SHEETS_BASE_URL}&tq={quote(tq)}&sheet={sheet_name}"
+        base_url = GOOGLE_SHEETS_URL.format(sheet_id=sheet_id)
+        url = f"{base_url}&tq={quote(tq)}&sheet={quote(sheet_name)}"
 
         return parse_pm(await self._fetch_text(session, url))
